@@ -16,6 +16,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -67,22 +68,21 @@ public class MainActivity extends Activity {
                 "Выкл. = менять и превью тоже. ZSL-снимки собираются из кадров превью, поэтому по умолчанию выкл.");
 
         header("Аппаратный ISP (Qualcomm IPE)");
-        mode("nr_mode", "Шумодав (NOISE_REDUCTION_MODE)");
-        mode("edge_mode", "Резкость (EDGE_MODE)");
-        sw("sharp_override", "Переопределить резкость Qualcomm", true,
-                "org.codeaurora.qcamera3.sharpness.strength (MIUI ставит -50)");
-        num("sharp_value", "Значение резкости", "0");
-        sw("aberration_off", "Выключить коррекцию хроматических аберраций", false, null);
+        mode("nr_mode", "Шумодав (NOISE_REDUCTION_MODE)", "0");
+        mode("edge_mode", "Резкость (EDGE_MODE)", "0");
+        mode("cac_mode", "Коррекция хром. аберраций (ABERRATION_MODE)", "-1");
+        sharpness();
 
         header("Алгоритмы Xiaomi MIVI");
-        sw("mfnr_off", "Выключить MFNR (многокадровый шумодав)", true, "xiaomi.mfnr.enabled = 0");
-        sw("mfnr_session", "  …и MFNR Qualcomm (параметр сессии)", true,
-                "sessionParameters.enableMFNR = 0. Если камера начнёт глючить — выключите");
-        sw("sr_off", "Выключить Super Resolution (зум)", true, "xiaomi.superResolution.enabled = 0");
-        sw("aiie_off", "Выключить AI-улучшение (AIIE)", true, "xiaomi.ai.asd.aiieEnable = 0");
-        sw("depurple_off", "Выключить подавление фиолетовой каймы", false, "xiaomi.depurple.enabled = 0");
-        sw("hdr_off", "Выключить HDR", false, "xiaomi.hdr.enabled = 0");
-        sw("lls_off", "Запретить ночной режим LLS (ArcSoft)", false, "xiaomi.imageQuality.forceDisableLLS = 1");
+        TextView th = new TextView(this);
+        th.setText("Переключатель = менять тег, иначе MIUI решает сама. Значение можно править.");
+        th.setTextSize(11);
+        th.setAlpha(0.7f);
+        root.addView(th);
+        for (Params.Tag t : Params.TAGS) tagRow(t);
+
+        header("Свои теги");
+        customTags();
 
         header("Диагностика");
         sw("verbose", "Писать в logcat (тег CamNoProc)", true, "Каждый снимок: итоговые NR/EDGE/MFNR/SR...");
@@ -92,6 +92,11 @@ public class MainActivity extends Activity {
         restart.setText("Перезапустить Камеру (root)");
         restart.setOnClickListener(v -> restartCamera());
         root.addView(restart);
+
+        Button reset = new Button(this);
+        reset.setText("Сбросить настройки по умолчанию");
+        reset.setOnClickListener(v -> resetDefaults());
+        root.addView(reset);
 
         TextView note = new TextView(this);
         note.setText("\nНастройки применяются в течение ~1 с без перезапуска, но после включения "
@@ -133,48 +138,134 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static final String[] MODE_LABELS = {"OFF (0)", "FAST (1)", "HIGH_QUALITY (2)", "MINIMAL (3)", "Не трогать (как в MIUI)"};
-    private static final String[] MODE_VALUES = {"0", "1", "2", "3", "-1"};
-
-    private void mode(String key, String label) {
+    private void mode(String key, String label, String def) {
         TextView t = new TextView(this);
         t.setText(label);
         root.addView(t);
         Spinner sp1 = new Spinner(this);
-        sp1.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, MODE_LABELS));
-        String cur = sp.getString(key, "0");
-        for (int i = 0; i < MODE_VALUES.length; i++) if (MODE_VALUES[i].equals(cur)) sp1.setSelection(i);
+        sp1.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Params.MODE_LABELS));
+        String cur = sp.getString(key, def);
+        for (int i = 0; i < Params.MODE_VALUES.length; i++) if (Params.MODE_VALUES[i].equals(cur)) sp1.setSelection(i);
         sp1.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                sp.edit().putString(key, MODE_VALUES[pos]).apply();
+                sp.edit().putString(key, Params.MODE_VALUES[pos]).apply();
             }
             @Override public void onNothingSelected(AdapterView<?> p) { }
         });
         root.addView(sp1);
     }
 
-    private void num(String key, String label, String def) {
+    private static final int SHARP_MIN = -50, SHARP_MAX = 50;
+
+    private void sharpness() {
+        final Params.Tag t = Params.SHARP;
+        Switch s = new Switch(this);
+        s.setText(t.label + " (переопределять)");
+        s.setChecked(sp.getBoolean(t.id + "_on", t.defOn));
+        root.addView(s);
+
+        final TextView val = new TextView(this);
+        int cur;
+        try { cur = Integer.parseInt(sp.getString(t.id + "_val", t.defVal).trim()); } catch (Throwable e) { cur = -50; }
+        cur = Math.max(SHARP_MIN, Math.min(SHARP_MAX, cur));
+        val.setText("Значение: " + cur);
+        root.addView(val);
+
+        final SeekBar bar = new SeekBar(this);
+        bar.setMax(SHARP_MAX - SHARP_MIN);
+        bar.setProgress(cur - SHARP_MIN);
+        bar.setEnabled(s.isChecked());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                int v = p + SHARP_MIN;
+                val.setText("Значение: " + v);
+                if (user) sp.edit().putString(t.id + "_val", String.valueOf(v)).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        root.addView(bar);
+
+        s.setOnCheckedChangeListener((v, on) -> {
+            sp.edit().putBoolean(t.id + "_on", on).apply();
+            bar.setEnabled(on);
+        });
+        hint(t.hint + ". Выключите переключатель, чтобы работал ползунок в самой Камере.");
+    }
+
+    private void tagRow(Params.Tag t) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView t = new TextView(this);
-        t.setText(label + ": ");
-        row.addView(t);
+        Switch s = new Switch(this);
+        s.setText(t.label);
+        s.setChecked(sp.getBoolean(t.id + "_on", t.defOn));
+        row.addView(s, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        e.setEms(5);
-        e.setText(sp.getString(key, def));
-        e.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            @Override public void afterTextChanged(Editable s) {
+        e.setEms(3);
+        e.setText(sp.getString(t.id + "_val", t.defVal));
+        e.setEnabled(s.isChecked());
+        e.addTextChangedListener(new SimpleWatcher() {
+            @Override public void afterTextChanged(Editable x) {
                 try {
-                    Integer.parseInt(s.toString().trim());
-                    sp.edit().putString(key, s.toString().trim()).apply();
-                } catch (NumberFormatException ignore) { }
+                    Params.parse(t.type, x.toString().trim());
+                    sp.edit().putString(t.id + "_val", x.toString().trim()).apply();
+                    e.setError(null);
+                } catch (Throwable err) {
+                    e.setError("число");
+                }
             }
+        });
+        s.setOnCheckedChangeListener((v, on) -> {
+            sp.edit().putBoolean(t.id + "_on", on).apply();
+            e.setEnabled(on);
         });
         row.addView(e);
         root.addView(row);
+        hint(t.name + " — " + t.hint);
+    }
+
+    private void customTags() {
+        hint("По одному на строку: имя:тип=значение (тип b=byte, i=int32, f=float, l=int64). "
+                + "Строки с # игнорируются. Пример:\n# xiaomi.depurple.enabled:b=0");
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setTypeface(Typeface.MONOSPACE);
+        e.setTextSize(12);
+        e.setMinLines(3);
+        e.setText(sp.getString("custom_tags", ""));
+        final TextView err = new TextView(this);
+        err.setTextColor(Color.rgb(220, 70, 60));
+        err.setTextSize(11);
+        e.addTextChangedListener(new SimpleWatcher() {
+            @Override public void afterTextChanged(Editable x) {
+                java.util.List<String> errs = new java.util.ArrayList<>();
+                Params.parseCustom(x.toString(), errs);
+                err.setText(errs.isEmpty() ? "" : android.text.TextUtils.join("\n", errs));
+                sp.edit().putString("custom_tags", x.toString()).apply();
+            }
+        });
+        root.addView(e);
+        root.addView(err);
+    }
+
+    private void hint(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(11);
+        t.setAlpha(0.7f);
+        t.setPadding(0, 0, 0, pad / 3);
+        root.addView(t);
+    }
+
+    private abstract static class SimpleWatcher implements TextWatcher {
+        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+        @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+    }
+
+    private void resetDefaults() {
+        sp.edit().clear().apply();
+        recreate();
     }
 
     private void restartCamera() {

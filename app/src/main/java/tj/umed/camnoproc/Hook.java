@@ -104,6 +104,9 @@ public class Hook implements IXposedHookLoadPackage {
         return intent != null && (intent == 2 || intent == 4 || intent == 5 || intent == 6);
     }
 
+    private java.util.List<Params.Custom> custom = new java.util.ArrayList<>();
+    private String customSrc = null;
+
     private void apply(CaptureRequest.Builder bld) {
         refreshPrefs();
         if (!b("enabled", true)) return;
@@ -116,21 +119,39 @@ public class Hook implements IXposedHookLoadPackage {
         if (nr >= 0) setStd(bld, CaptureRequest.NOISE_REDUCTION_MODE, nr);
         int edge = i("edge_mode", 0);
         if (edge >= 0) setStd(bld, CaptureRequest.EDGE_MODE, edge);
-        if (b("aberration_off", false)) setStd(bld, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, 0);
+        int cac = i("cac_mode", -1);
+        if (cac >= 0) setStd(bld, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, cac);
 
-        if (b("sharp_override", true))
-            setVendor(bld, "org.codeaurora.qcamera3.sharpness.strength", Integer.class, i("sharp_value", 0));
+        applyTag(bld, Params.SHARP);
+        for (Params.Tag t : Params.TAGS) applyTag(bld, t);
 
-        if (b("mfnr_off", true)) {
-            setVendor(bld, "xiaomi.mfnr.enabled", Byte.class, (byte) 0);
-            if (b("mfnr_session", true))
-                setVendor(bld, "org.codeaurora.qcamera3.sessionParameters.enableMFNR", Integer.class, 0);
+        String src = prefs.getString("custom_tags", "");
+        if (!src.equals(customSrc)) {
+            customSrc = src;
+            java.util.List<String> err = new java.util.ArrayList<>();
+            custom = Params.parseCustom(src, err);
+            for (String e : err) log("свои теги, " + e);
         }
-        if (b("sr_off", true)) setVendor(bld, "xiaomi.superResolution.enabled", Byte.class, (byte) 0);
-        if (b("aiie_off", true)) setVendor(bld, "xiaomi.ai.asd.aiieEnable", Byte.class, (byte) 0);
-        if (b("depurple_off", false)) setVendor(bld, "xiaomi.depurple.enabled", Byte.class, (byte) 0);
-        if (b("hdr_off", false)) setVendor(bld, "xiaomi.hdr.enabled", Byte.class, (byte) 0);
-        if (b("lls_off", false)) setVendor(bld, "xiaomi.imageQuality.forceDisableLLS", Byte.class, (byte) 1);
+        for (Params.Custom c : custom) setVendorObj(bld, c.name, c.type, c.value);
+    }
+
+    private void applyTag(CaptureRequest.Builder bld, Params.Tag t) {
+        if (!b(t.id + "_on", t.defOn)) return;
+        Object v;
+        try {
+            v = Params.parse(t.type, prefs.getString(t.id + "_val", t.defVal).trim());
+        } catch (Throwable e) {
+            once(t.id + "_val", e);
+            return;
+        }
+        setVendorObj(bld, t.name, t.type, v);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void setVendorObj(CaptureRequest.Builder bld, String name, char type, Object value) {
+        Class c = Params.cls(type);
+        if (c == null) return;
+        setVendor(bld, name, c, value);
     }
 
     private <T> void setStd(CaptureRequest.Builder bld, CaptureRequest.Key<T> key, T value) {
@@ -174,17 +195,6 @@ public class Hook implements IXposedHookLoadPackage {
 
     // ------------------------------------------------------------------
 
-    private static final String[][] REPORT = {
-            {"org.codeaurora.qcamera3.sharpness.strength", "I", "sharp"},
-            {"org.codeaurora.qcamera3.sessionParameters.enableMFNR", "I", "qcMFNR"},
-            {"xiaomi.mfnr.enabled", "B", "miMFNR"},
-            {"xiaomi.superResolution.enabled", "B", "SR"},
-            {"xiaomi.ai.asd.aiieEnable", "B", "AIIE"},
-            {"xiaomi.depurple.enabled", "B", "depurple"},
-            {"xiaomi.hdr.enabled", "B", "HDR"},
-            {"xiaomi.imageQuality.forceDisableLLS", "B", "noLLS"},
-    };
-
     private void report(CaptureRequest r) {
         if (!b("verbose", true)) return;
         Integer intent = null;
@@ -199,11 +209,9 @@ public class Hook implements IXposedHookLoadPackage {
         sb.append(" NR=").append(safe(r, CaptureRequest.NOISE_REDUCTION_MODE));
         sb.append(" EDGE=").append(safe(r, CaptureRequest.EDGE_MODE));
         sb.append(" CAC=").append(safe(r, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE));
-        for (String[] e : REPORT) {
-            CaptureRequest.Key<?> k = "I".equals(e[1]) ? vkey(e[0], Integer.class) : vkey(e[0], Byte.class);
-            if (k == null) continue;
-            sb.append(' ').append(e[2]).append('=').append(safe(r, k));
-        }
+        reportTag(sb, r, Params.SHARP.id, Params.SHARP.name, Params.SHARP.type);
+        for (Params.Tag t : Params.TAGS) reportTag(sb, r, t.id, t.name, t.type);
+        for (Params.Custom c : custom) reportTag(sb, r, c.name, c.name, c.type);
         Log.i(TAG, sb.toString());
 
         if (still && b("dump_full", false)) {
@@ -214,6 +222,13 @@ public class Hook implements IXposedHookLoadPackage {
             }
             Log.i(TAG, all.toString());
         }
+    }
+
+    private void reportTag(StringBuilder sb, CaptureRequest r, String label, String name, char type) {
+        Class<?> c = Params.cls(type);
+        if (c == null || failedKeys.contains(name)) return;
+        CaptureRequest.Key<?> k = vkey(name, c);
+        if (k != null) sb.append(' ').append(label).append('=').append(safe(r, k));
     }
 
     private static String safe(CaptureRequest r, CaptureRequest.Key<?> k) {
