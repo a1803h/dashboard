@@ -233,6 +233,7 @@ public class Hook implements IXposedHookLoadPackage {
         for (Params.Custom c : custom) reportTag(sb, r, c.name, c.name, c.type);
         sb.append(" physical=").append(physicalOf(r));
         Log.i(TAG, sb.toString());
+        if (still) journal(sb.toString());
 
         if (still && b("dump_full", false)) {
             StringBuilder all = new StringBuilder("FULL:");
@@ -241,6 +242,61 @@ public class Hook implements IXposedHookLoadPackage {
                 if (all.length() > 3500) { Log.i(TAG, all.toString()); all.setLength(0); all.append("FULL+:"); }
             }
             Log.i(TAG, all.toString());
+        }
+    }
+
+    // ------------------------------------------------------------------ журнал снимков
+
+    static final String JOURNAL = "/data/data/" + CAMERA_PKG + "/files/camnoproc_shots.log";
+    private long lastJournal = 0;
+
+    /** Пишет в файл время снимка, что реально ушло в запрос, и какие свойства драйвера стоят. */
+    private void journal(String request) {
+        try {
+            long now = System.currentTimeMillis();
+            java.io.File f = new java.io.File(JOURNAL);
+            java.io.File dir = f.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            if (f.length() > 512 * 1024) f.renameTo(new java.io.File(JOURNAL + ".old"));
+            StringBuilder sb = new StringBuilder();
+            if (now - lastJournal > 1500) {
+                sb.append("\n=== ").append(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",
+                        java.util.Locale.US).format(new java.util.Date(now))).append(" ===\n");
+                sb.append("module: enabled=").append(b("enabled", true))
+                        .append(" physical=").append(b("physical", true))
+                        .append(" only_still=").append(b("only_still", false))
+                        .append(" nr_mode=").append(i("nr_mode", 0))
+                        .append(" edge_mode=").append(i("edge_mode", 0))
+                        .append(" cac_mode=").append(i("cac_mode", -1));
+                sb.append(' ').append(Params.SHARP.id).append('=')
+                        .append(b(Params.SHARP.id + "_on", Params.SHARP.defOn) ? prefs.getString(Params.SHARP.id + "_val", Params.SHARP.defVal) : "-");
+                for (Params.Tag t : Params.TAGS)
+                    sb.append(' ').append(t.id).append('=')
+                            .append(b(t.id + "_on", t.defOn) ? prefs.getString(t.id + "_val", t.defVal) : "-");
+                sb.append('\n');
+                StringBuilder props = new StringBuilder();
+                for (Params.Prop p : Params.PROPS) {
+                    String v = sysprop(p.name);
+                    if (v != null && !v.isEmpty()) props.append(' ').append(p.name).append('=').append(v);
+                }
+                sb.append("hal props:").append(props.length() == 0 ? " (нет или не читаются)" : props).append('\n');
+            }
+            lastJournal = now;
+            sb.append("request: ").append(request).append('\n');
+            java.io.FileWriter w = new java.io.FileWriter(f, true);
+            w.write(sb.toString());
+            w.close();
+        } catch (Throwable t) {
+            once("journal", t);
+        }
+    }
+
+    private static String sysprop(String name) {
+        try {
+            Class<?> c = Class.forName("android.os.SystemProperties");
+            return (String) c.getMethod("get", String.class, String.class).invoke(null, name, "");
+        } catch (Throwable t) {
+            return null;
         }
     }
 

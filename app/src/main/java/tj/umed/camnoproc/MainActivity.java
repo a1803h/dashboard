@@ -99,6 +99,11 @@ public class MainActivity extends Activity {
         restart.setOnClickListener(v -> restartCamera());
         root.addView(restart);
 
+        Button jr = new Button(this);
+        jr.setText("Журнал снимков (какие настройки были на каждом фото)");
+        jr.setOnClickListener(v -> showJournal());
+        root.addView(jr);
+
         Button reset = new Button(this);
         reset.setText("Сбросить настройки по умолчанию");
         reset.setOnClickListener(v -> resetDefaults());
@@ -424,6 +429,29 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             return "нет root: " + t.getMessage();
         }
+    }
+
+    private void showJournal() {
+        new Thread(() -> {
+            String out = su("tail -n 120 " + Hook.JOURNAL + " 2>/dev/null || echo 'Журнал пуст: сделайте снимок с включённым модулем'");
+            runOnUiThread(() -> {
+                ScrollView sv = new ScrollView(this);
+                TextView t = new TextView(this);
+                t.setTypeface(Typeface.MONOSPACE);
+                t.setTextSize(10);
+                t.setTextIsSelectable(true);
+                t.setPadding(pad, pad, pad, pad);
+                t.setText(out.isEmpty() ? "Журнал пуст" : out);
+                sv.addView(t);
+                sv.post(() -> sv.fullScroll(ScrollView.FOCUS_DOWN));
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Журнал снимков")
+                        .setView(sv)
+                        .setPositiveButton("OK", null)
+                        .setNeutralButton("Очистить", (d, w) -> new Thread(() -> su("rm -f " + Hook.JOURNAL + "*")).start())
+                        .show();
+            });
+        }).start();
     }
 
     private void resetDefaults() {
