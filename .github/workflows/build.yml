@@ -1,15 +1,25 @@
 name: Build CamDiag APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: '8.9' }
       - run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -m1 versionName app/build.gradle | sed -E "s/.*'(.*)'.*/\1/")
+          cp app/build/outputs/apk/debug/app-debug.apk CamDiag-$VER.apk
+          gh release delete camdiag-v$VER -y --cleanup-tag 2>/dev/null || true
+          gh release create camdiag-v$VER CamDiag-$VER.apk --target "$GITHUB_SHA" --title "CamDiag $VER" --notes "Диагностика камеры MIUI (root)"
       - uses: actions/upload-artifact@v4
         with:
           name: CamDiag-apk
