@@ -21,8 +21,9 @@ public final class Params {
 
     // Типы проверены по dumpsys media.camera Xiaomi 13 Ultra (ishtar), MIUI 14
     public static final Tag SHARP = new Tag("sharp", "org.codeaurora.qcamera3.sharpness.strength", 'i',
-            "Резкость Qualcomm", true, "-50",
-            "Шкала как у ползунка «Резкость» в режиме Про: -50 = минимум");
+            "Резкость Qualcomm", true, "0",
+            "В Авто MIUI ставит 1 (шкала Qualcomm 0…6), 0 = минимум этой шкалы. "
+            + "В Про ползунок шлёт свою шкалу (-50…+50)");
 
     public static final Tag[] TAGS = {
             new Tag("mfnr", "xiaomi.mfnr.enabled", 'b',
@@ -38,6 +39,10 @@ public final class Params {
                     "Подавление фиолетовой каймы", false, "0", "0 = выкл"),
             new Tag("hdr", "xiaomi.hdr.enabled", 'b',
                     "HDR", false, "0", "0 = выкл"),
+            new Tag("supernight", "xiaomi.supernight.enabled", 'b',
+                    "Авто-ночной режим SuperNight", false, "0", "0 = запретить (в темноте MIUI включает его сама)"),
+            new Tag("mivinight", "xiaomi.mivi.supernight.mode", 'b',
+                    "  …режим MIVI SuperNight", false, "0", "0 = выкл. Включайте вместе с предыдущим"),
             new Tag("lls", "xiaomi.imageQuality.forceDisableLLS", 'b',
                     "Запрет ночного режима LLS (ArcSoft)", false, "1", "1 = запретить"),
     };

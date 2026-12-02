@@ -166,7 +166,7 @@ public class MainActivity extends Activity {
 
         final TextView val = new TextView(this);
         int cur;
-        try { cur = Integer.parseInt(sp.getString(t.id + "_val", t.defVal).trim()); } catch (Throwable e) { cur = -50; }
+        try { cur = Integer.parseInt(sp.getString(t.id + "_val", t.defVal).trim()); } catch (Throwable e) { cur = 0; }
         cur = Math.max(SHARP_MIN, Math.min(SHARP_MAX, cur));
         val.setText("Значение: " + cur);
         root.addView(val);
