@@ -15,7 +15,7 @@
 #     -d     не извлекать dex камеры (меньше архив)
 # =====================================================================
 
-VER="1.1-app"
+VER="1.2-app"
 CAP_T=90
 DO_CAP=1
 DO_DEX=1
@@ -112,6 +112,11 @@ run root/magisk.txt "magisk -v; magisk -V; magisk --sqlite 'select * from settin
 run root/ksu.txt "ksud -V 2>&1; ls -la /data/adb/ksu 2>&1"
 run root/modules.txt "for m in /data/adb/modules/*; do echo \"== \$m\"; cat \"\$m/module.prop\" 2>/dev/null; ls \"\$m\"; echo; done"
 run root/lspd.txt "ls -laR /data/adb/lspd 2>&1 | head -200; pm list packages | grep -iE 'lsposed|xposed|edxp'"
+mkdir -p "$OUT/root/lspd_db"
+cp -p /data/adb/lspd/config/modules_config.db* "$OUT/root/lspd_db/" 2>/dev/null
+run root/lspd_modules_log_filtered.txt "grep -hiE 'camnoproc|tj\\.umed|com\\.android\\.camera|error|exception|fail' /data/adb/lspd/log/modules_*.log | tail -800"
+run root/lspd_modules_log_tail.txt "tail -400 /data/adb/lspd/log/modules_*.log"
+run root/lspd_verbose_log_filtered.txt "grep -hiE 'camnoproc|tj\\.umed|com\\.android\\.camera' /data/adb/lspd/log/verbose_*.log | tail -800"
 run root/zygote_maps.txt "for p in \$(pidof zygote64 zygote); do echo \"== pid \$p\"; grep -E '\.so' /proc/\$p/maps | awk '{print \$6}' | sort -u | grep -iE 'zygisk|lsp|riru|xposed|magisk'; done"
 
 # ---------------------------------------------------------------
@@ -256,7 +261,7 @@ if [ $DO_CAP = 1 ]; then
   while [ $el -lt $CAP_T ]; do
     sleep 5; el=$((el+5))
     echo "    ... $el / $CAP_T c"
-    if [ $((el % 20)) = 0 ]; then
+    if [ $((el % 10)) = 0 ]; then
       snap=$((snap+1))
       run capture/dumpsys_media_camera_t$el.txt "dumpsys media.camera" 60
       for p in $(ps -A -o PID,NAME | grep -iE 'camera|cam\.provider|mialgo|algo' | grep -v grep | awk '{print $1}'); do
@@ -268,6 +273,7 @@ if [ $DO_CAP = 1 ]; then
     fi
   done
 
+  grep -hiE 'camnoproc|tj\.umed' /data/adb/lspd/log/modules_*.log 2>/dev/null | tail -300 > "$C/lspd_modules_log_after.txt"
   [ $WATCH = 1 ] && { cmd media.camera watch dump > "$C/watch_dump.txt" 2>&1; cmd media.camera watch stop >/dev/null 2>&1; }
   run capture/dumpsys_media_camera_end.txt "dumpsys media.camera" 60
   kill $LPID 2>/dev/null
