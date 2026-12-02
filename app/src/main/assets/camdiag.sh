@@ -15,7 +15,7 @@
 #     -d     не извлекать dex камеры (меньше архив)
 # =====================================================================
 
-VER="1.2-app"
+VER="1.3-app"
 CAP_T=90
 DO_CAP=1
 DO_DEX=1
@@ -224,10 +224,17 @@ while read -r so; do
   grep -iE "$KW" "$TMP/s.txt" | sort -u | head -3000 > "$OUT/strings/sys/$key.txt"
   [ -s "$OUT/strings/sys/$key.txt" ] || rm -f "$OUT/strings/sys/$key.txt"
   # похожие на vendor-теги имена: a.b.c / a.b.c.d
+  # все имена системных свойств из библиотеки (для поиска bypass/disable)
+  grep -oE '(persist|vendor|debug|ro)\.[A-Za-z0-9_.]{4,}' "$TMP/s.txt" | sed "s#^#$key #" >> "$OUT/strings/all_props_by_lib.txt"
+  # полные строки плагинов MIVI и алгоритмов Xiaomi
+  case "$so" in
+    */camera/plugins/*|*mialgo*|*ellc*|*supernight*|*mihdr*|*aiie*) mkdir -p "$OUT/strings/full"; head -40000 "$TMP/s.txt" > "$OUT/strings/full/$key.txt" ;;
+  esac
   grep -E '^[a-z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+){2,}$' "$TMP/s.txt" | grep -vE '\.(so|xml|txt|bin|json)$' | sort -u | head -3000 > "$OUT/strings/tags/$key.txt"
   [ -s "$OUT/strings/tags/$key.txt" ] || rm -f "$OUT/strings/tags/$key.txt"
 done < "$TMP/libs.lst"
 rm -f "$TMP/s.txt"
+[ -f "$OUT/strings/all_props_by_lib.txt" ] && awk '{print $2}' "$OUT/strings/all_props_by_lib.txt" | sort | uniq -c | sort -rn > "$OUT/strings/all_props_unique.txt"
 
 # ---------------------------------------------------------------
 if [ $DO_CAP = 1 ]; then
