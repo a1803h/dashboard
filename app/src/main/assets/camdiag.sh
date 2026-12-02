@@ -15,7 +15,7 @@
 #     -d     не извлекать dex камеры (меньше архив)
 # =====================================================================
 
-VER="1.3-app"
+VER="1.4-app"
 CAP_T=90
 DO_CAP=1
 DO_DEX=1
@@ -145,6 +145,7 @@ run app/pm_path.txt "pm path $CAM_PKG"
 run app/data_listing.txt "ls -laR /data/data/$CAM_PKG 2>&1 | head -500"
 mkdir -p "$OUT/app/shared_prefs"
 cp -p /data/data/$CAM_PKG/shared_prefs/*.xml "$OUT/app/shared_prefs/" 2>/dev/null
+cp -p /data/data/$CAM_PKG/files/camnoproc_shots.log* "$OUT/app/" 2>/dev/null
 
 APKS=$(pm path $CAM_PKG 2>/dev/null | sed 's/^package://')
 for apk in $APKS; do
@@ -286,6 +287,7 @@ if [ $DO_CAP = 1 ]; then
   kill $LPID 2>/dev/null
   sleep 1
   ls -lt /sdcard/DCIM/Camera 2>/dev/null | head -15 > "$C/dcim_after.txt"
+  cp -p /data/data/$CAM_PKG/files/camnoproc_shots.log "$C/" 2>/dev/null
   grep -iE 'camx|chi|mialgo|mfnr|anr|edge|sharp|nr_|denois|algoup|xiaomi|mivi|camera' "$C/logcat_all.txt" > "$C/logcat_camera_filtered.txt" 2>/dev/null
 else
   say "8/9 Фаза съёмки пропущена (-n)"
