@@ -67,6 +67,9 @@ public class MainActivity extends Activity {
         sw("only_still", "Только для снимков (превью не трогать)", false,
                 "Выкл. = менять и превью тоже. ZSL-снимки собираются из кадров превью, поэтому по умолчанию выкл.");
 
+        sw("physical", "Применять и к физическим камерам (Авто: 3.2x/5x)", true,
+                "В Авто телемодули — физические камеры внутри мультикамеры, у них свои настройки");
+
         header("Аппаратный ISP (Qualcomm IPE)");
         mode("nr_mode", "Шумодав (NOISE_REDUCTION_MODE)", "0");
         mode("edge_mode", "Резкость (EDGE_MODE)", "0");
@@ -83,6 +86,9 @@ public class MainActivity extends Activity {
 
         header("Свои теги");
         customTags();
+
+        header("Драйвер камеры (root)");
+        propsSection();
 
         header("Диагностика");
         sw("verbose", "Писать в logcat (тег CamNoProc)", true, "Каждый снимок: итоговые NR/EDGE/MFNR/SR...");
@@ -261,6 +267,163 @@ public class MainActivity extends Activity {
     private abstract static class SimpleWatcher implements TextWatcher {
         @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
         @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+    }
+
+    // ------------------------------------------------------------ свойства HAL
+
+    private TextView propStatus;
+
+    private void propsSection() {
+        hint("Свойства читает сам драйвер камеры — работают там, куда LSPosed не достаёт "
+                + "(ELLC, HDR, AIIE внутри HAL). Применяются кнопкой ниже, сохраняются после перезагрузки. "
+                + "Включайте по одному и сравнивайте снимки.");
+        for (Params.Prop p : Params.PROPS) propRow(p);
+
+        TextView t = new TextView(this);
+        t.setText("Свои свойства (имя=значение, по одному на строку):");
+        root.addView(t);
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setTypeface(Typeface.MONOSPACE);
+        e.setTextSize(12);
+        e.setMinLines(2);
+        e.setText(sp.getString("custom_props", ""));
+        final TextView err = new TextView(this);
+        err.setTextColor(Color.rgb(220, 70, 60));
+        err.setTextSize(11);
+        e.addTextChangedListener(new SimpleWatcher() {
+            @Override public void afterTextChanged(Editable x) {
+                java.util.List<String> errs = new java.util.ArrayList<>();
+                Params.parseProps(x.toString(), errs);
+                err.setText(errs.isEmpty() ? "" : android.text.TextUtils.join("\n", errs));
+                sp.edit().putString("custom_props", x.toString()).apply();
+            }
+        });
+        root.addView(e);
+        root.addView(err);
+
+        Button apply = new Button(this);
+        apply.setText("Применить свойства и перезапустить драйвер");
+        apply.setOnClickListener(v -> runProps(false));
+        root.addView(apply);
+
+        Button clear = new Button(this);
+        clear.setText("Удалить все свойства (как было в MIUI)");
+        clear.setOnClickListener(v -> runProps(true));
+        root.addView(clear);
+
+        propStatus = new TextView(this);
+        propStatus.setTypeface(Typeface.MONOSPACE);
+        propStatus.setTextSize(10);
+        root.addView(propStatus);
+        refreshPropStatus();
+    }
+
+    private void propRow(Params.Prop p) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Switch s = new Switch(this);
+        s.setText(p.label);
+        if (p.risky) s.setTextColor(Color.rgb(230, 140, 40));
+        s.setChecked(sp.getBoolean(p.id + "_on", false));
+        row.addView(s, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setEms(3);
+        e.setText(sp.getString(p.id + "_val", p.defVal));
+        e.setEnabled(s.isChecked());
+        e.addTextChangedListener(new SimpleWatcher() {
+            @Override public void afterTextChanged(Editable x) {
+                String v = x.toString().trim();
+                if (v.matches("[A-Za-z0-9_.,:\\-]*")) {
+                    sp.edit().putString(p.id + "_val", v).apply();
+                    e.setError(null);
+                } else {
+                    e.setError("латиница/цифры");
+                }
+            }
+        });
+        s.setOnCheckedChangeListener((v, on) -> {
+            sp.edit().putBoolean(p.id + "_on", on).apply();
+            e.setEnabled(on);
+        });
+        row.addView(e);
+        root.addView(row);
+        hint(p.name + (p.hint != null ? " — " + p.hint : ""));
+    }
+
+    private static String q(String s) {
+        return "'" + s.replace("'", "") + "'";
+    }
+
+    private void runProps(boolean clearAll) {
+        StringBuilder sh = new StringBuilder();
+        sh.append("sp(){ if command -v resetprop >/dev/null 2>&1; then resetprop -n -p \"$1\" \"$2\"; else setprop \"$1\" \"$2\"; fi; }; ");
+        sh.append("dp(){ if command -v resetprop >/dev/null 2>&1; then resetprop -p -d \"$1\"; else setprop \"$1\" ''; fi; }; ");
+
+        java.util.Set<String> prevCustom = new java.util.HashSet<>(
+                java.util.Arrays.asList(sp.getString("custom_props_applied", "").split(",")));
+        prevCustom.remove("");
+        java.util.List<String[]> custom = Params.parseProps(sp.getString("custom_props", ""), null);
+        java.util.Set<String> nowCustom = new java.util.HashSet<>();
+
+        for (Params.Prop p : Params.PROPS) {
+            boolean on = !clearAll && sp.getBoolean(p.id + "_on", false);
+            String v = sp.getString(p.id + "_val", p.defVal).trim();
+            if (on && v.matches("[A-Za-z0-9_.,:\\-]+")) sh.append("sp ").append(q(p.name)).append(' ').append(q(v)).append("; ");
+            else sh.append("dp ").append(q(p.name)).append("; ");
+        }
+        for (String[] kv : custom) {
+            if (clearAll) sh.append("dp ").append(q(kv[0])).append("; ");
+            else { sh.append("sp ").append(q(kv[0])).append(' ').append(q(kv[1])).append("; "); nowCustom.add(kv[0]); }
+        }
+        for (String n : prevCustom) {
+            if (!nowCustom.contains(n) && n.matches("[A-Za-z0-9_.\\-]+")) sh.append("dp ").append(q(n)).append("; ");
+        }
+        sh.append("am force-stop com.android.camera; ");
+        sh.append("for p in $(pidof vendor.qti.camera.provider-service_64 vendor.qti.camera.provider@2.7-service_64 camerahalserver); do kill $p; done; ");
+        sh.append("sleep 2; echo OK");
+
+        final String cmd = sh.toString();
+        final String applied = android.text.TextUtils.join(",", nowCustom);
+        propStatus.setText("Применяю…");
+        new Thread(() -> {
+            String out = su(cmd);
+            boolean ok = out.contains("OK");
+            if (ok) sp.edit().putString("custom_props_applied", applied).apply();
+            runOnUiThread(() -> {
+                Toast.makeText(this, ok ? "Готово: драйвер перезапущен, откройте Камеру" : "Ошибка root: " + out,
+                        Toast.LENGTH_LONG).show();
+                refreshPropStatus();
+            });
+        }).start();
+    }
+
+    private void refreshPropStatus() {
+        StringBuilder sh = new StringBuilder();
+        for (Params.Prop p : Params.PROPS) sh.append("echo ").append(q(p.name)).append("=$(getprop ").append(q(p.name)).append("); ");
+        for (String[] kv : Params.parseProps(sp.getString("custom_props", ""), null))
+            sh.append("echo ").append(q(kv[0])).append("=$(getprop ").append(q(kv[0])).append("); ");
+        final String cmd = sh.toString();
+        new Thread(() -> {
+            String out = su(cmd);
+            runOnUiThread(() -> propStatus.setText("Сейчас в системе:\n" + out.replace("persist.vendor.", "…")));
+        }).start();
+    }
+
+    private static String su(String cmd) {
+        try {
+            Process p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            p.getOutputStream().close();
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            p.waitFor();
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "нет root: " + t.getMessage();
+        }
     }
 
     private void resetDefaults() {

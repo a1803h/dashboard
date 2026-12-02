@@ -47,6 +47,59 @@ public final class Params {
                     "Запрет ночного режима LLS (ArcSoft)", false, "1", "1 = запретить"),
     };
 
+    /** Системное свойство драйвера камеры (HAL), выставляется через root. */
+    public static final class Prop {
+        public final String id, name, label, defVal, hint;
+        public final boolean risky;
+        Prop(String id, String name, String label, String defVal, boolean risky, String hint) {
+            this.id = id; this.name = name; this.label = label; this.defVal = defVal;
+            this.risky = risky; this.hint = hint;
+        }
+    }
+
+    // Имена найдены в библиотеках /odm/lib64/camera/plugins и /vendor/lib64 (ishtar, MIUI 14).
+    // Точное действие значений не документировано — проверять по одному.
+    public static final Prop[] PROPS = {
+            new Prop("p_depurple", "persist.vendor.camera.miaidepurple.disable_depurple",
+                    "Depurple в драйвере: выключить", "1", false, "плагин depurple"),
+            new Prop("p_hdralgo", "persist.vendor.camera.capture.bypass.hdralgo",
+                    "HDR-алгоритм снимка: обход", "1", false, "RAW HDR / подъём теней"),
+            new Prop("p_aiie", "persist.vendor.aiie_enhance.ratio",
+                    "AI-улучшение (AIIE): сила", "0", false, "0 — предположительно без улучшения"),
+            new Prop("p_mfnrsharp", "persist.vendor.camera.mfnrsharpMiAlgo",
+                    "Резкость после MFNR (MiAlgo)", "0", false, null),
+            new Prop("p_sll", "persist.vendor.camera.sll.bypass",
+                    "Ночной ArcSoft SLL: обход", "1", false, null),
+            new Prop("p_snsc", "persist.vendor.camera.snsc.bypass.enable",
+                    "SNSC (сцена/ночь): обход", "1", false, null),
+            new Prop("p_sd", "persist.vendor.mialgo.sd.bypass",
+                    "Распознавание сцены (SD): обход", "1", false, null),
+            new Prop("p_engine", "persist.vendor.camera.mialgoengine.bypass",
+                    "ВЕСЬ движок MIVI: обход", "1", true,
+                    "ЭКСПЕРИМЕНТ: может сломать сохранение фото. Включать последним"),
+    };
+
+    /** Строки "имя=значение" для своих свойств. */
+    public static List<String[]> parseProps(String text, List<String> errors) {
+        List<String[]> out = new ArrayList<>();
+        if (text == null) return out;
+        int ln = 0;
+        for (String raw : text.split("\n")) {
+            ln++;
+            String s = raw.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int e = s.indexOf('=');
+            String n = e > 0 ? s.substring(0, e).trim() : "";
+            String v = e > 0 ? s.substring(e + 1).trim() : "";
+            if (!n.matches("[A-Za-z0-9_.\\-]+") || !v.matches("[A-Za-z0-9_.,:\\-]*")) {
+                if (errors != null) errors.add("строка " + ln + ": нужно имя=значение (латиница, цифры, . _ -)");
+                continue;
+            }
+            out.add(new String[]{n, v});
+        }
+        return out;
+    }
+
     /** Стандартные режимы Camera2: значение -1 = не трогать. */
     public static final String[] MODE_LABELS = {"OFF (0)", "FAST (1)", "HIGH_QUALITY (2)", "MINIMAL (3)", "Не трогать (как в MIUI)"};
     public static final String[] MODE_VALUES = {"0", "1", "2", "3", "-1"};

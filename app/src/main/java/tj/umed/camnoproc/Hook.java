@@ -1,11 +1,15 @@
 package tj.umed.camnoproc;
 
 import android.hardware.camera2.CaptureRequest;
+import android.os.Build;
 import android.util.Log;
 
 import java.lang.reflect.Constructor;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -17,16 +21,10 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * Перехватывает CaptureRequest.Builder.build() в com.android.camera
- * и перед сборкой запроса выставляет параметры обработки:
- * NR/EDGE (стандартные ключи), резкость Qualcomm, MFNR, SR, AI-улучшение Xiaomi и др.
- *
- * Типы vendor-тегов взяты из dumpsys media.camera Xiaomi 13 Ultra (ishtar):
- *   org.codeaurora.qcamera3.sharpness.strength            int32
- *   org.codeaurora.qcamera3.sessionParameters.enableMFNR   int32
- *   xiaomi.mfnr.enabled / superResolution.enabled /
- *   ai.asd.aiieEnable / depurple.enabled / hdr.enabled /
- *   imageQuality.forceDisableLLS                           byte
+ * Перехватывает CaptureRequest.Builder.build() в com.android.camera и перед сборкой
+ * запроса выставляет параметры обработки — в логическую камеру И во все физические
+ * (в режиме Авто 13 Ultra телемодули работают как физические камеры внутри SAT-камеры,
+ * и их настройки хранятся отдельно).
  */
 public class Hook implements IXposedHookLoadPackage {
 
@@ -37,17 +35,18 @@ public class Hook implements IXposedHookLoadPackage {
     private XSharedPreferences prefs;
     private long lastPrefsCheck = 0;
     private final Map<String, CaptureRequest.Key<?>> keyCache = new HashMap<>();
-    private final Set<String> failedKeys = new HashSet<>();
+    private final Set<String> failed = new HashSet<>();
     private Constructor<?> keyCtor;
     private int previewLogged = 0;
+    private List<Params.Custom> custom = new ArrayList<>();
+    private String customSrc = null;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!CAMERA_PKG.equals(lp.packageName)) return;
 
         prefs = new XSharedPreferences(MODULE_PKG, "settings");
-        boolean readable = prefs.getFile().canRead();
-        log("загружен в " + lp.processName + ", настройки читаются: " + readable
+        log("загружен в " + lp.processName + ", настройки читаются: " + prefs.getFile().canRead()
                 + " (" + prefs.getFile().getPath() + ")");
 
         try {
@@ -61,7 +60,7 @@ public class Hook implements IXposedHookLoadPackage {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 try {
-                    apply((CaptureRequest.Builder) param.thisObject);
+                    applyAll((CaptureRequest.Builder) param.thisObject);
                 } catch (Throwable t) {
                     log("apply: " + t);
                 }
@@ -77,10 +76,10 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             }
         });
-        log("хук CaptureRequest.Builder.build() установлен");
+        log("хук CaptureRequest.Builder.build() установлен (v0.4, логическая + физические камеры)");
     }
 
-    // ------------------------------------------------------------------
+    // ------------------------------------------------------------------ настройки
 
     private void refreshPrefs() {
         long now = System.currentTimeMillis();
@@ -104,10 +103,9 @@ public class Hook implements IXposedHookLoadPackage {
         return intent != null && (intent == 2 || intent == 4 || intent == 5 || intent == 6);
     }
 
-    private java.util.List<Params.Custom> custom = new java.util.ArrayList<>();
-    private String customSrc = null;
+    // ------------------------------------------------------------------ применение
 
-    private void apply(CaptureRequest.Builder bld) {
+    private void applyAll(CaptureRequest.Builder bld) {
         refreshPrefs();
         if (!b("enabled", true)) return;
 
@@ -115,27 +113,35 @@ public class Hook implements IXposedHookLoadPackage {
         try { intent = bld.get(CaptureRequest.CONTROL_CAPTURE_INTENT); } catch (Throwable ignore) { }
         if (b("only_still", false) && !isStill(intent)) return;
 
-        int nr = i("nr_mode", 0);
-        if (nr >= 0) setStd(bld, CaptureRequest.NOISE_REDUCTION_MODE, nr);
-        int edge = i("edge_mode", 0);
-        if (edge >= 0) setStd(bld, CaptureRequest.EDGE_MODE, edge);
-        int cac = i("cac_mode", -1);
-        if (cac >= 0) setStd(bld, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, cac);
-
-        applyTag(bld, Params.SHARP);
-        for (Params.Tag t : Params.TAGS) applyTag(bld, t);
-
         String src = prefs.getString("custom_tags", "");
         if (!src.equals(customSrc)) {
             customSrc = src;
-            java.util.List<String> err = new java.util.ArrayList<>();
+            List<String> err = new ArrayList<>();
             custom = Params.parseCustom(src, err);
             for (String e : err) log("свои теги, " + e);
         }
-        for (Params.Custom c : custom) setVendorObj(bld, c.name, c.type, c.value);
+
+        apply(bld, null);
+        if (b("physical", true)) {
+            for (String pid : physicalIds(bld)) apply(bld, pid);
+        }
     }
 
-    private void applyTag(CaptureRequest.Builder bld, Params.Tag t) {
+    /** pid == null — логическая камера, иначе физическая. */
+    private void apply(CaptureRequest.Builder bld, String pid) {
+        int nr = i("nr_mode", 0);
+        if (nr >= 0) set(bld, pid, CaptureRequest.NOISE_REDUCTION_MODE, nr);
+        int edge = i("edge_mode", 0);
+        if (edge >= 0) set(bld, pid, CaptureRequest.EDGE_MODE, edge);
+        int cac = i("cac_mode", -1);
+        if (cac >= 0) set(bld, pid, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, cac);
+
+        applyTag(bld, pid, Params.SHARP);
+        for (Params.Tag t : Params.TAGS) applyTag(bld, pid, t);
+        for (Params.Custom c : custom) setVendorObj(bld, pid, c.name, c.type, c.value);
+    }
+
+    private void applyTag(CaptureRequest.Builder bld, String pid, Params.Tag t) {
         if (!b(t.id + "_on", t.defOn)) return;
         Object v;
         try {
@@ -144,21 +150,30 @@ public class Hook implements IXposedHookLoadPackage {
             once(t.id + "_val", e);
             return;
         }
-        setVendorObj(bld, t.name, t.type, v);
+        setVendorObj(bld, pid, t.name, t.type, v);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private void setVendorObj(CaptureRequest.Builder bld, String name, char type, Object value) {
+    private void setVendorObj(CaptureRequest.Builder bld, String pid, String name, char type, Object value) {
         Class c = Params.cls(type);
         if (c == null) return;
-        setVendor(bld, name, c, value);
+        CaptureRequest.Key k = vkey(name, c);
+        if (k == null) return;
+        set(bld, pid, k, value);
     }
 
-    private <T> void setStd(CaptureRequest.Builder bld, CaptureRequest.Key<T> key, T value) {
+    private <T> void set(CaptureRequest.Builder bld, String pid, CaptureRequest.Key<T> key, T value) {
+        String id = key.getName() + (pid == null ? "" : "@" + pid);
+        if (failed.contains(id)) return;
         try {
-            bld.set(key, value);
+            if (pid == null) {
+                bld.set(key, value);
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                bld.setPhysicalCameraKey(key, value, pid);
+            }
         } catch (Throwable t) {
-            once(key.getName(), t);
+            failed.add(id);
+            log("не принят " + id + ": " + t);
         }
     }
 
@@ -177,23 +192,27 @@ public class Hook implements IXposedHookLoadPackage {
         return (CaptureRequest.Key<T>) k;
     }
 
-    private <T> void setVendor(CaptureRequest.Builder bld, String name, Class<T> type, T value) {
-        if (failedKeys.contains(name)) return;
-        CaptureRequest.Key<T> k = vkey(name, type);
-        if (k == null) return;
+    @SuppressWarnings("unchecked")
+    private Set<String> physicalIds(CaptureRequest.Builder bld) {
         try {
-            bld.set(k, value);
+            Object req = XposedHelpers.getObjectField(bld, "mRequest");
+            Map<String, ?> map = (Map<String, ?>) XposedHelpers.getObjectField(req, "mPhysicalCameraSettings");
+            if (map == null || map.size() <= 1) return Collections.emptySet();
+            Object logical = XposedHelpers.getObjectField(req, "mLogicalCameraId");
+            Set<String> out = new HashSet<>(map.keySet());
+            out.remove(logical);
+            return out;
         } catch (Throwable t) {
-            failedKeys.add(name);
-            log("тег " + name + " не принят: " + t);
+            once("physicalIds", t);
+            return Collections.emptySet();
         }
     }
 
     private void once(String what, Throwable t) {
-        if (failedKeys.add(what)) log(what + ": " + t);
+        if (failed.add(what)) log(what + ": " + t);
     }
 
-    // ------------------------------------------------------------------
+    // ------------------------------------------------------------------ лог
 
     private void report(CaptureRequest r) {
         if (!b("verbose", true)) return;
@@ -212,6 +231,7 @@ public class Hook implements IXposedHookLoadPackage {
         reportTag(sb, r, Params.SHARP.id, Params.SHARP.name, Params.SHARP.type);
         for (Params.Tag t : Params.TAGS) reportTag(sb, r, t.id, t.name, t.type);
         for (Params.Custom c : custom) reportTag(sb, r, c.name, c.name, c.type);
+        sb.append(" physical=").append(physicalOf(r));
         Log.i(TAG, sb.toString());
 
         if (still && b("dump_full", false)) {
@@ -224,9 +244,19 @@ public class Hook implements IXposedHookLoadPackage {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private String physicalOf(CaptureRequest r) {
+        try {
+            Map<String, ?> map = (Map<String, ?>) XposedHelpers.getObjectField(r, "mPhysicalCameraSettings");
+            return map == null ? "-" : String.valueOf(map.keySet());
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
     private void reportTag(StringBuilder sb, CaptureRequest r, String label, String name, char type) {
         Class<?> c = Params.cls(type);
-        if (c == null || failedKeys.contains(name)) return;
+        if (c == null || failed.contains(name)) return;
         CaptureRequest.Key<?> k = vkey(name, c);
         if (k != null) sb.append(' ').append(label).append('=').append(safe(r, k));
     }
