@@ -29,6 +29,7 @@
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
-            android:label="Настройки CleanCam" />
+            android:label="Настройки CleanCam"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

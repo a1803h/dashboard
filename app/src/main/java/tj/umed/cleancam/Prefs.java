@@ -28,6 +28,9 @@ public final class Prefs {
     public static final String GRID = "grid";
     public static final String SOUND = "sound";
     public static final String VOL_SHUTTER = "vol_shutter";
+    public static final String LEVEL = "level";
+    public static final String HISTO = "histo";
+    public static final String TIMER = "timer";
 
     // ID камер Xiaomi 13 Ultra (ishtar): 0 — основная (логическая), 2 — широкая,
     // 3 — 3.2x, 4 — 5x, 1 — фронтальная. Можно поменять в настройках.

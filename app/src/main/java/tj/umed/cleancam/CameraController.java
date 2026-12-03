@@ -55,6 +55,7 @@ public class CameraController {
         void onShutter();
         void onSaved(Uri uri, Bitmap thumb);
         void onStats(int iso, long expNs, float focusDiopters);
+        void onHistogram(float[] bins);
     }
 
     private final Context ctx;
@@ -68,6 +69,10 @@ public class CameraController {
     private CameraDevice device;
     private CameraCaptureSession session;
     private ImageReader jpegReader;
+    private ImageReader yuvReader;
+    private boolean useYuv = true;
+    public volatile boolean histogram = true;
+    private long lastHisto;
     private Surface previewSurface;
     private CaptureRequest.Builder preview;
 
@@ -157,6 +162,14 @@ public class CameraController {
             previewSurface = new Surface(st);
             jpegReader = ImageReader.newInstance(jpegSize.getWidth(), jpegSize.getHeight(), ImageFormat.JPEG, 3);
             jpegReader.setOnImageAvailableListener(this::onJpeg, bg);
+            useYuv = true;
+            try {
+                Size ys = pick43(map.getOutputSizes(ImageFormat.YUV_420_888), 320L * 240L);
+                yuvReader = ImageReader.newInstance(ys.getWidth(), ys.getHeight(), ImageFormat.YUV_420_888, 2);
+                yuvReader.setOnImageAvailableListener(this::onYuv, bg);
+            } catch (Throwable t) {
+                yuvReader = null;
+            }
 
             cm.openCamera(id, stateCallback, bg);
         } catch (Throwable t) {
@@ -184,7 +197,9 @@ public class CameraController {
     @SuppressWarnings("deprecation")
     private void createSession() {
         try {
-            device.createCaptureSession(Arrays.asList(previewSurface, jpegReader.getSurface()),
+            java.util.List<Surface> outs = new java.util.ArrayList<>(Arrays.asList(previewSurface, jpegReader.getSurface()));
+            if (useYuv && yuvReader != null) outs.add(yuvReader.getSurface());
+            device.createCaptureSession(outs,
                     new CameraCaptureSession.StateCallback() {
                         @Override public void onConfigured(CameraCaptureSession s) {
                             session = s;
@@ -193,6 +208,11 @@ public class CameraController {
                             main.post(() -> listener.onCameraReady(id));
                         }
                         @Override public void onConfigureFailed(CameraCaptureSession s) {
+                            if (useYuv && yuvReader != null) {
+                                useYuv = false;          // без потока гистограммы
+                                createSession();
+                                return;
+                            }
                             fail(camId, "не удалось настроить сессию камеры", true);
                         }
                     }, bg);
@@ -208,6 +228,8 @@ public class CameraController {
         device = null;
         try { if (jpegReader != null) jpegReader.close(); } catch (Throwable ignore) { }
         jpegReader = null;
+        try { if (yuvReader != null) yuvReader.close(); } catch (Throwable ignore) { }
+        yuvReader = null;
         if (previewSurface != null) previewSurface.release();
         previewSurface = null;
         preview = null;
@@ -244,6 +266,7 @@ public class CameraController {
             if (preview == null) {
                 preview = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                 preview.addTarget(previewSurface);
+                if (useYuv && yuvReader != null) preview.addTarget(yuvReader.getSurface());
             }
             applyCommon(preview, false);
             session.setRepeatingRequest(preview.build(), previewCallback, bg);
@@ -446,6 +469,29 @@ public class CameraController {
         });
     }
 
+    private void onYuv(ImageReader reader) {
+        try (Image img = reader.acquireLatestImage()) {
+            if (img == null) return;
+            long now = System.currentTimeMillis();
+            if (!histogram || now - lastHisto < 150) return;
+            lastHisto = now;
+            Image.Plane y = img.getPlanes()[0];
+            ByteBuffer buf = y.getBuffer();
+            int rs = y.getRowStride(), ps = y.getPixelStride(), w = img.getWidth(), h = img.getHeight();
+            float[] bins = new float[64];
+            for (int row = 0; row < h; row += 3) {
+                int base = row * rs;
+                for (int col = 0; col < w; col += 3) {
+                    int idx = base + col * ps;
+                    if (idx >= buf.limit()) break;
+                    bins[(buf.get(idx) & 0xFF) >> 2]++;
+                }
+            }
+            main.post(() -> listener.onHistogram(bins));
+        } catch (Throwable ignore) {
+        }
+    }
+
     private void onJpeg(ImageReader reader) {
         byte[] bytes;
         try (Image img = reader.acquireNextImage()) {
@@ -540,6 +586,22 @@ public class CameraController {
     private static int clamp(int v, int lo, int hi) {
         return Math.max(lo, Math.min(hi, v));
     }
+
+    /** Эквивалентное фокусное расстояние (35 мм) по характеристикам камеры, 0 если неизвестно. */
+    public static float equivalentMm(CameraManager cm, String id) {
+        try {
+            CameraCharacteristics c = cm.getCameraCharacteristics(id);
+            float[] f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            android.util.SizeF ps = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            if (f == null || f.length == 0 || ps == null) return 0;
+            double diag = Math.hypot(ps.getWidth(), ps.getHeight());
+            return (float) (f[0] * 43.27 / diag);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    public String id() { return camId; }
 
     public static String cameraInfo(CameraManager cm, String id) {
         try {
