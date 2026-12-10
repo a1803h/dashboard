@@ -25,6 +25,8 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  */
 public final class HookEntry implements IXposedHookLoadPackage {
     private static final String TARGET_APP="tj.umed.edgesidebar.lsposed";
+    private static final String GESTURE_ENTRY="tj.umed.edgesidebar.GestureLaunchActivity";
+    private static final String ACTION_OPEN_OVERLAY="tj.umed.edgesidebar.lsposed.ACTION_OPEN_OVERLAY";
     private static final String ACTION_BACK_SIDE="tj.umed.edgesidebar.lsposed.ACTION_LAST_BACK_SIDE";
     private static final WeakHashMap<Object,Gesture> gestures=new WeakHashMap<>();
 
@@ -46,6 +48,9 @@ public final class HookEntry implements IXposedHookLoadPackage {
                     Context ctx=(Context)p.args[0];
                     if(ctx==null || !lp.packageName.equals(ctx.getPackageName()))return;
                     try{
+                        installOverlayLaunchRedirect();
+                    }catch(Throwable t){XposedBridge.log("EdgeSidebar launch redirect: "+t);}
+                    try{
                         if("com.miui.home".equals(lp.packageName)){
                             hookTouch(ctx,lp.classLoader,"com.miui.home.recents.GestureStubView","onTouchEvent");
                         }else{
@@ -59,6 +64,61 @@ public final class HookEntry implements IXposedHookLoadPackage {
                     }catch(Throwable t){XposedBridge.log("EdgeSidebar Back observer: "+t);}
                 }
             });
+    }
+
+    /**
+     * CustoMIUIzer versions send a LaunchIntent broadcast with a nested Intent.
+     * Catch that exact target in the originating MIUI Home / SystemUI process,
+     * before any activity is launched. Also handle direct startActivity calls.
+     * No other activity, broadcast, or app is altered.
+     */
+    private static void installOverlayLaunchRedirect(){
+        Class<?> impl=XposedHelpers.findClassIfExists("android.app.ContextImpl",null);
+        if(impl==null)return;
+        XC_MethodHook redirect=new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                try{
+                    if(!(p.thisObject instanceof Context) || p.args==null)return;
+                    Intent request=null;
+                    for(Object arg:p.args){
+                        if(arg instanceof Intent){request=(Intent)arg;break;}
+                    }
+                    if(request==null)return;
+                    boolean broadcast=p.method instanceof java.lang.reflect.Method &&
+                        ((java.lang.reflect.Method)p.method).getName().startsWith("send");
+                    Intent target=request;
+                    if(broadcast){
+                        String action=request.getAction();
+                        if(action==null || !action.endsWith(".LaunchIntent") ||
+                            !action.toLowerCase(java.util.Locale.ROOT).contains("customiuizer"))return;
+                        Object extra=request.getParcelableExtra("intent");
+                        if(!(extra instanceof Intent))return;
+                        target=(Intent)extra;
+                    }
+                    ComponentName component=target.getComponent();
+                    if(component==null || !TARGET_APP.equals(component.getPackageName()) ||
+                        !GESTURE_ENTRY.equals(component.getClassName()))return;
+                    // All selected ContextImpl methods return void. Leave unknown
+                    // vendor signatures untouched rather than altering their results.
+                    if(!(p.method instanceof java.lang.reflect.Method) ||
+                        ((java.lang.reflect.Method)p.method).getReturnType()!=void.class)return;
+                    Context ctx=(Context)p.thisObject;
+                    Intent show=new Intent(ACTION_OPEN_OVERLAY).setPackage(TARGET_APP);
+                    ctx.sendBroadcast(show);
+                    p.setResult(null);
+                    XposedBridge.log("EdgeSidebar: overlay launch redirected without Activity");
+                }catch(Throwable t){
+                    // Fail open: the normal no-display launch entry remains available.
+                    XposedBridge.log("EdgeSidebar: redirect failed "+t);
+                }
+            }
+        };
+        String[] methods={"sendBroadcast","sendBroadcastAsUser","sendOrderedBroadcast",
+            "sendOrderedBroadcastAsUser","startActivity","startActivityAsUser"};
+        for(String method:methods){
+            try{XposedBridge.hookAllMethods(impl,method,redirect);}
+            catch(Throwable ignored){}
+        }
     }
 
     private static void hookTouch(Context ctx,ClassLoader loader,String type,String method){
