@@ -26,9 +26,15 @@ public class SidebarService extends Service {
     public static final String ACTION_REFRESH_CONFIG="tj.umed.edgesidebar.lsposed.REFRESH_CONFIG";
     private FrameLayout muteButton,dndButton;
     private ImageView muteImage,dndImage;
+    public static final String ACTION_OPEN_OVERLAY="tj.umed.edgesidebar.lsposed.ACTION_OPEN_OVERLAY";
     public static final String ACTION_LAST_BACK_SIDE="tj.umed.edgesidebar.lsposed.ACTION_LAST_BACK_SIDE";
     private final BroadcastReceiver backObserver=new BroadcastReceiver(){
       @Override public void onReceive(Context context,Intent intent){
+        if(ACTION_OPEN_OVERLAY.equals(intent.getAction())){
+            if(prefs.getBoolean("enabled",false) && Settings.canDrawOverlays(SidebarService.this))
+                openFromTrigger();
+            return;
+        }
         if(!ACTION_LAST_BACK_SIDE.equals(intent.getAction()))return;
         boolean fromRight=intent.getBooleanExtra("back_from_right",lastBackRight());
         android.content.SharedPreferences.Editor update=prefs.edit()
@@ -72,6 +78,7 @@ public class SidebarService extends Service {
         if(!prefs.contains("dnd_enabled"))
             prefs.edit().putBoolean("dnd_enabled",notifications.getCurrentInterruptionFilter()!=NotificationManager.INTERRUPTION_FILTER_ALL).apply();
         IntentFilter filter=new IntentFilter(ACTION_LAST_BACK_SIDE);
+        filter.addAction(ACTION_OPEN_OVERLAY);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(backObserver,filter,Context.RECEIVER_EXPORTED);
         else registerReceiver(backObserver,filter);
     }
@@ -82,15 +89,18 @@ public class SidebarService extends Service {
         startForeground(41,notification());
         String action=intent==null?null:intent.getAction();
         if(ACTION_OPEN_PANEL.equals(action)){
-            if(panelOpen){
-                if(panelRight!=lastBackRight())showPanel(true,screenH()/2,lastBackRight());
-                else touch();
-            }else showPanel(true,screenH()/2);
+            openFromTrigger();
         }else if(ACTION_REFRESH_CONFIG.equals(action)){
             if(panelOpen)showPanel(false,lastY,panelRight);
             else rebuildHandles();
         }else if(!panelOpen)rebuildHandles();
         return START_STICKY;
+    }
+    private void openFromTrigger(){
+        if(panelOpen){
+            if(panelRight!=lastBackRight())showPanel(true,screenH()/2,lastBackRight());
+            else touch();
+        }else showPanel(true,screenH()/2);
     }
     private Notification notification(){
         if(Build.VERSION.SDK_INT>=26)notifications.createNotificationChannel(new NotificationChannel(CHANNEL,"Edge Sidebar",NotificationManager.IMPORTANCE_LOW));
