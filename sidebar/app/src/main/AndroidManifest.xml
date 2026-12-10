@@ -17,6 +17,11 @@
       android:excludeFromRecents="true" android:noHistory="true">
      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
+  <activity android:name=".GestureLaunchActivity"
+      android:label="Edge Sidebar — CustoMIUIzer"
+      android:exported="true"
+      android:theme="@android:style/Theme.NoDisplay"
+      android:excludeFromRecents="true" android:noHistory="true"/>
   <service android:name=".SidebarService" android:exported="false" android:stopWithTask="false" />
  </application>
 </manifest>
