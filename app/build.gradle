@@ -2,6 +2,6 @@ plugins { id 'com.android.application' }
 android {
  namespace 'tj.umed.note2camera'
  compileSdk 35
- defaultConfig { applicationId 'tj.umed.note2camera'; minSdk 21; targetSdk 28; versionCode 1; versionName '1.0' }
+ defaultConfig { applicationId 'tj.umed.note2camera'; minSdk 21; targetSdk 28; versionCode 2; versionName '1.1' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
 }
